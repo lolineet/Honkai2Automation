@@ -42,7 +42,7 @@ def main():
                         "from pathlib import Path; import subprocess; from hka.adb import AdbDevice; "
                         "c={'adb_path':'builtin','serial':'unused','package':'unused'}; "
                         "d=AdbDevice(c); assert Path(d.adb_path).is_absolute(); "
-                        "assert 'Android Debug Bridge' in subprocess.check_output([d.adb_path,'version'],text=True); "
+                        "assert b'Android Debug Bridge' in subprocess.check_output([d.adb_path,'version']); "
                         "c['adb_path']='custom/adb.exe'; assert AdbDevice(c).adb_path == c['adb_path']"],
                        cwd=package, env=environment, check=True)
         bootstrap = (
