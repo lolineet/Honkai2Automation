@@ -6,7 +6,7 @@ on:
       tag:
         description: Release tag
         required: true
-        default: v0.1.9
+        default: v0.1.10
 
 permissions:
   contents: write

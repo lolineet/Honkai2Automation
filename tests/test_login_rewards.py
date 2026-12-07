@@ -76,6 +76,17 @@ class LoginRewardsTests(unittest.TestCase):
             self.assertEqual(self.flow.claim_login_rewards({})['claimed'], 0)
         self.runner.device.tap.assert_not_called()
 
+    def test_birthday_claim_with_clipped_title_and_new_reply(self):
+        receipt = [hit('APPY', 1133, 234), hit('嘿嘿，我们一起吃蛋糕吧！', 619, 277),
+                   hit('HDAY', 1154, 352), hit('领取', 758, 555), hit('生日快乐', 1088, 647)]
+        with patch.object(self.flow, '_hits', return_value=receipt):
+            self.flow.enter_game({})
+        self.runner.device.tap.assert_not_called()
+        with patch.object(self.flow, '_hits', side_effect=[birthday(), receipt, receipt, [], [], []]):
+            self.assertEqual(self.flow.claim_login_rewards({})['pages'], ['角色生日奖励'])
+        self.assertEqual([call.args for call in self.runner.device.tap.call_args_list],
+                         [(1138, 661), (808, 570)])
+
     def test_birthday_is_recognized_as_entered_game(self):
         with patch.object(self.flow, '_hits', return_value=birthday()):
             self.flow.enter_game({})

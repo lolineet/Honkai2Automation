@@ -325,11 +325,14 @@ class DailyExtensions(unittest.TestCase):
         flow.log = Mock()
         def dialog(count):
             return [hit('快捷战斗'), hit('100', 650, 400), hit('100', 850, 400), hit(str(count), 720, 490)]
-        flow._hits = Mock(side_effect=[dialog(3), dialog(2), dialog(1)])
-        flow._click = Mock(); flow._tap = Mock(); flow.sleep = Mock()
-        flow._text = Mock(return_value=hit('战斗结算'))
+        incomplete = [hit('战斗结算', 730, 146), hit('确定', 950, 749)]
+        result = incomplete + [hit('【第1次快捷战斗结果】', 724, 199)]
+        flow._hits = Mock(side_effect=[dialog(3), dialog(2), dialog(1), incomplete, result])
+        flow._click = Mock(); flow._tap = Mock()
         self.assertEqual(flow._execute_quick('虚轴之庭', 1), 1)
-        self.assertEqual(flow._tap.call_count, 2)
+        self.assertEqual([tap.args for tap in flow._tap.call_args_list],
+                         [(641, 492), (641, 492), (1000, 761, 1.0)])
+        self.assertEqual(flow._click.call_count, 2)
 
     def test_double_pool_requires_the_double_label(self):
         self.assertEqual(double_stamina([hit('双倍体力', 300, 85), hit('50/110', 400, 85)]), 50)

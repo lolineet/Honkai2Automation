@@ -111,7 +111,7 @@ def double_stamina(hits: list[TextHit]) -> int | None:
     return _stamina_value(hits, doubled=True)
 
 
-def stage_labels(png: bytes) -> list[TextHit]:
+def stage_labels(png: bytes, *, expected: str | None = None) -> list[TextHit]:
     """Read orange stage numbers on a colorful map in 1600×900 space."""
     import cv2
     import numpy as np
@@ -120,12 +120,22 @@ def stage_labels(png: bytes) -> list[TextHit]:
         image = image.convert("RGB").resize((1600, 900))
         rgb = np.asarray(image)[190:760, 170:1450]
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
-    orange = cv2.inRange(hsv, (5, 130, 130), (30, 255, 255))
-    prepared = cv2.resize(255 - orange, None, fx=2, fy=2,
-                          interpolation=cv2.INTER_NEAREST)
-    ok, encoded = cv2.imencode(".png", prepared)
-    if not ok:
-        return []
-    hits = read_text(encoded.tobytes(), min_score=0.3)
-    return [TextHit(hit.text, hit.score, 170 + hit.x // 2, 190 + hit.y // 2,
-                    hit.width // 2, hit.height // 2) for hit in hits]
+    # Orange scenery can merge with the numbers in the broad mask. Isolate
+    # the bright, saturated label color first, then look for missing labels
+    # with the broad mask in case a map uses a different shade.
+    labels: dict[str, TextHit] = {}
+    for low, high in (((15, 240, 250), (22, 255, 255)), ((5, 130, 130), (30, 255, 255))):
+        orange = cv2.inRange(hsv, low, high)
+        prepared = cv2.resize(255 - orange, None, fx=2, fy=2,
+                              interpolation=cv2.INTER_NEAREST)
+        ok, encoded = cv2.imencode(".png", prepared)
+        if not ok:
+            continue
+        for hit in read_text(encoded.tobytes(), min_score=0.3):
+            name = re.sub(r"\s+", "", hit.text).upper()
+            if re.fullmatch(r"(?:[0-9]+-[0-9]+|BONUS)", name) and name not in labels:
+                labels[name] = TextHit(name, hit.score, 170 + hit.x // 2, 190 + hit.y // 2,
+                                       hit.width // 2, hit.height // 2)
+        if expected is not None and expected.upper() in labels:
+            break
+    return list(labels.values())

@@ -116,19 +116,33 @@ class GameFlows:
         self._tap(hit.x + hit.width // 2, hit.y + hit.height // 2)
         return True
 
-    def _dismiss_combat_result(self, hits: list[TextHit]) -> bool:
+    def _dismiss_combat_result(self, hits: list[TextHit], *, quick_only: bool = False) -> bool:
         title = find_text([h for h in hits if 680 <= h.x <= 1000 and 120 <= h.y <= 200], "战斗结算")
-        buttons = [h for h in hits if 730 <= h.y <= 805]
-        confirm = next((h for h in buttons if 950 <= h.x <= 1170 and h.text.strip() == "确定"), None)
-        if not title or not confirm:
+        if not title:
             return False
-        replay = find_text([h for h in buttons if 700 <= h.x < 950], "再次挑战")
-        # First-clear results have no replay button. The two result stats
-        # distinguish that layout from an unrelated confirmation dialog.
-        duration = find_text([h for h in hits if 680 <= h.x <= 950 and 195 <= h.y <= 245], "挑战时间")
-        score = find_text([h for h in hits if 920 <= h.x <= 1170 and 245 <= h.y <= 295], "本次积分")
-        if not replay and not (duration and score):
-            return False
+        # A quick-battle confirmation can run several stages at once. The
+        # settlement screen labels each stage (第1次、第2次、第3次...), so
+        # accepting only the first result leaves multi-stage Axis Garden runs
+        # stuck on the result overlay until the retry window expires.
+        quick = any(680 <= h.x <= 1050 and 175 <= h.y <= 255 and
+                    re.search(r"第\s*[1-9一二三四五六七八九]\s*次\s*(?:快捷|快速)战斗结果", h.text) for h in hits)
+        if quick:
+            confirms = [h for h in hits if 840 <= h.x <= 1150 and 700 <= h.y <= 825 and
+                        h.text.strip() == "确定"]
+            if len(confirms) != 1:
+                return False
+            confirm = confirms[0]
+        else:
+            if quick_only:
+                return False
+            buttons = [h for h in hits if 730 <= h.y <= 805]
+            confirm = next((h for h in buttons if 950 <= h.x <= 1170 and h.text.strip() == "确定"), None)
+            replay = find_text([h for h in buttons if 700 <= h.x < 950], "再次挑战")
+            # First-clear results have no replay button. Check both result stats.
+            duration = find_text([h for h in hits if 680 <= h.x <= 950 and 195 <= h.y <= 245], "挑战时间")
+            score = find_text([h for h in hits if 920 <= h.x <= 1170 and 245 <= h.y <= 295], "本次积分")
+            if not confirm or not (replay or (duration and score)):
+                return False
         self._tap(confirm.x + confirm.width // 2, confirm.y + confirm.height // 2, 1.0)
         self.log("已确认战斗结算，返回关卡地图")
         return True
@@ -287,10 +301,19 @@ class GameFlows:
             return "claim"
         # Characters use different reply text. The claim dialog can cover the
         # birthday title and date while leaving the wish button visible.
-        if "我会好好珍藏这一切" in message and any(
+        wish_button = any(
                 hit.text.strip() == "生日快乐" and 1000 <= hit.x <= 1350 and 600 <= hit.y <= 730
-                for hit in hits):
-            return "claim"
+                for hit in hits)
+        if wish_button:
+            if "我会好好珍藏这一切" in message:
+                return "claim"
+            # The dialog can leave only the right ends of HAPPY and BIRTHDAY
+            # visible. Together with the wish button, these identify the page
+            # without relying on the character's reply.
+            right_titles = {hit.text.strip().upper() for hit in hits
+                            if 1100 <= hit.x <= 1550 and 180 <= hit.y <= 480}
+            if "APPY" in right_titles and right_titles & {"BIRTHDAY", "IRTHDAY", "RTHDAY", "THDAY", "HDAY"}:
+                return "claim"
         titles = "".join(hit.text.upper() for hit in hits
                          if 750 <= hit.x <= 1550 and 180 <= hit.y <= 480)
         date = any(750 <= hit.x <= 1250 and 450 <= hit.y <= 600 and
@@ -762,8 +785,7 @@ class GameFlows:
         self._click("确定", (600, 535, 800, 640))
         for _ in self._poll(12, "快捷战斗结算"):
             self.sleep(0.6)
-            if self._text("战斗结算", (680, 125, 1340, 210)):
-                self._click("确定", (840, 700, 1150, 825))
+            if self._dismiss_combat_result(self._hits(), quick_only=True):
                 return counts[0]
         raise RetryExhausted("快捷战斗尝试等待 3 次仍未识别到结算")
 
@@ -849,7 +871,7 @@ class GameFlows:
     @retry_lag
     def _stage(self, name: str) -> None:
         for _ in range(6):
-            hits = stage_labels(self._screen())
+            hits = stage_labels(self._screen(), expected=name)
             hit = next((h for h in hits if re.sub(r"\s+", "", h.text).upper() == name.upper()), None)
             if hit:
                 # Stage name is printed immediately above the stage icon.
@@ -1187,7 +1209,7 @@ class GameFlows:
         missing_frames = 0
         for _ in range(5):
             frame = self._screen()
-            labels = {re.sub(r"\s+", "", h.text).upper() for h in stage_labels(frame)}
+            labels = {re.sub(r"\s+", "", h.text).upper() for h in stage_labels(frame, expected=name)}
             footer = read_text(frame, (630 / 1600, 780 / 900, 970 / 1600, 890 / 900), min_score=0.6)
             on_page_two = any(re.fullmatch(r"2\s*/\s*[2-6]", h.text.strip()) for h in footer)
             if on_page_two and any(label == "BONUS" or re.fullmatch(r"2-\d+", label) for label in labels):
