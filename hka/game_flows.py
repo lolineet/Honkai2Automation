@@ -488,7 +488,9 @@ class GameFlows:
 
     @staticmethod
     def _guild_reward_dialog(hits: list[TextHit]) -> bool:
-        title = "".join(h.text for h in hits if 500 <= h.x <= 1100 and 150 <= h.y <= 250)
+        # Personal-only rewards use a shorter dialog centered lower on the
+        # screen than the combined guild and personal reward layout.
+        title = "".join(h.text for h in hits if 500 <= h.x <= 1100 and 150 <= h.y <= 310)
         return "昨日社团" in title and "贡献奖励" in title
 
     @staticmethod
@@ -500,7 +502,7 @@ class GameFlows:
     def claim_guild_daily(self, options: dict[str, Any]) -> dict[str, Any]:
         hits = self._hits()
         resuming = self._guild_success_dialog(hits)
-        if not resuming:
+        if not resuming and not self._guild_reward_dialog(hits):
             self._home()
             for _ in self._poll(8, "进入社团"):
                 hits = self._hits()
@@ -529,15 +531,20 @@ class GameFlows:
         opened = resuming
         submitted = resuming
         acknowledged = False
+
+        def claim_buttons(frame: list[TextHit]) -> list[TextHit]:
+            if not self._guild_reward_dialog(frame):
+                return []
+            return [h for h in frame if h.text.strip() == "领取" and
+                    580 <= h.x <= 800 and 550 <= h.y <= 720]
+
         for _ in self._poll(16, "确认社团奖励"):
             self._check_cancel()
             if self._guild_reward_dialog(hits):
                 if not submitted:
-                    buttons = [h for h in hits if h.text.strip() == "领取" and
-                               580 <= h.x <= 800 and 600 <= h.y <= 720]
+                    buttons = claim_buttons(hits)
                     if len(buttons) != 1:
-                        buttons = self._observe(lambda: [h for h in self._hits()
-                            if h.text.strip() == "领取" and 580 <= h.x <= 800 and 600 <= h.y <= 720],
+                        buttons = self._observe(lambda: claim_buttons(self._hits()),
                             lambda items: len(items) == 1, "未确认社团贡献奖励弹窗的领取按钮")
                     button = buttons[0]
                     self.log("领取昨日社团贡献奖励")

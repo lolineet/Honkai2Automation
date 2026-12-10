@@ -64,6 +64,24 @@ class GuildRewardsTests(unittest.TestCase):
             self.assertEqual(self.flow.claim_guild_daily({}), {'claimed': True})
         self.flow.device.tap.assert_called_once_with(789, 560)
 
+    def test_personal_only_reward_dialog_can_resume_and_claim(self):
+        compact = [hit('昨日社团贡献奖励', 661, 258), hit('昨日个人排名第4', 695, 329),
+                   hit('只有个人奖励', 725, 512), hit('可领', 1198, 545),
+                   hit('领取', 653, 574), hit('返回', 934, 575)]
+        with patch.object(self.flow, '_hits', side_effect=[compact, compact, success(), guild('不可领')]):
+            self.assertEqual(self.flow.claim_guild_daily({}), {'claimed': True})
+        self.assertEqual([call.args for call in self.flow.device.tap.call_args_list],
+                         [(693, 594), (789, 560)])
+        self.flow._home.assert_called_once()
+
+    def test_retrying_claim_requires_the_reward_dialog_to_remain_visible(self):
+        no_button = [hit('昨日社团贡献奖励', 661, 258)]
+        other = [hit('领取', 653, 574)]
+        with patch.object(self.flow, '_hits', side_effect=[no_button, other, other, other]):
+            with self.assertRaisesRegex(RuntimeError, '未确认社团贡献奖励弹窗'):
+                self.flow.claim_guild_daily({})
+        self.flow.device.tap.assert_not_called()
+
     def test_unjoined_guild_is_skipped_without_joining(self):
         with patch.object(self.flow, '_hits', return_value=[hit('尚未加入社团', 600, 350)]):
             with self.assertRaisesRegex(SkipTask, '尚未加入社团'):
