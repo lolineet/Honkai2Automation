@@ -46,7 +46,7 @@ def main():
                         "c['adb_path']='custom/adb.exe'; assert AdbDevice(c).adb_path == c['adb_path']"],
                        cwd=package, env=environment, check=True)
         bootstrap = (
-            "import runpy, hka.web; "
+            "import runpy, sys, hka.web; sys.argv.append('--no-browser'); "
             "hka.web.serve=lambda *args, **kwargs: None; "
             "runpy.run_path('start_hka.pyw', run_name='__main__')"
         )

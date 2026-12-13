@@ -44,8 +44,18 @@ if silent:
     os.environ["HKA_NO_BROWSER"] = "1"
 else:
     os.environ.pop("HKA_NO_BROWSER", None)
-from hka.web import serve
 url_path.unlink(missing_ok=True)
+from hka.update_worker import cleanup
+if "--update-cleanup" in sys.argv:
+    cleanup_index = sys.argv.index("--update-cleanup") + 1
+    if cleanup_index < len(sys.argv):
+        cleanup(ROOT, sys.argv[cleanup_index])
+if not silent and "--skip-update-check" not in sys.argv:
+    from hka.updater import offer_update
+    if offer_update(ROOT):
+        raise SystemExit(0)
+
+from hka.web import serve
 try:
     serve(ROOT / "config.json", 8765, fallback_port=True, ready_path=url_path)
 except KeyboardInterrupt:

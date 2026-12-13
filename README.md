@@ -24,7 +24,7 @@
 >
 > 助手打开后保持待机。本轮结束后回到待机；默认不设置开机启动，也不自动开始下一轮。关闭 BAT 窗口即停止服务和当前任务，ADB 子进程不额外弹出控制台窗口。
 
-最新版本：**[v0.1.11](https://github.com/lolineet/Honkai2Automation/releases/tag/v0.1.11)** · [本版更新](docs/releases/v0.1.11.md) · [从初版至今的更新回顾](docs/update-history.md)
+最新版本：**[v0.2.0](https://github.com/lolineet/Honkai2Automation/releases/tag/v0.2.0)** · [本版更新](docs/releases/v0.2.0.md) · [从初版至今的更新回顾](docs/update-history.md)
 
 ## ✨ 能做什么
 
@@ -48,6 +48,8 @@
 ### 1. 下载并安装
 
 Windows 免安装版：解压完整的 `HKA-Windows-x64.zip`，进入文件夹，双击 `打开助手.bat`。
+
+免安装版启动时会检查更新。发现新版后选择「是」即可下载、校验并安装，安装完成后会重新打开助手。选择「否」可直接使用当前版本。GitHub 直连失败时会自动尝试 `https://gh-proxy.com/`；两条线路都不可用时继续启动。更新保留 `config.json`、`templates/`、`state.json` 和 `runs/`。
 BAT 在窗口中运行服务，关闭窗口即停止服务和当前任务；关闭网页不会停止服务。
 自带 Python、依赖、OCR 模型和 ADB，无需安装 Python 或单独下载 ADB；首次启动自动生成配置。
 仍需安装并登录模拟器。设备地址默认 `auto`，识别唯一已连接的本地模拟器；未检测到设备或有多个模拟器时，填写模拟器设置中显示的实际 ADB 地址。ADB 路径默认 `builtin`（内置）；也可填写模拟器自带 ADB 的完整路径或所在文件夹。
