@@ -120,11 +120,9 @@ class GameFlows:
         title = find_text([h for h in hits if 680 <= h.x <= 1000 and 120 <= h.y <= 200], "战斗结算")
         if not title:
             return False
-        # A quick-battle confirmation can run several stages at once. The
-        # settlement screen labels each stage (第1次、第2次、第3次...), so
-        # accepting only the first result leaves multi-stage Axis Garden runs
-        # stuck on the result overlay until the retry window expires.
-        quick = any(680 <= h.x <= 1050 and 175 <= h.y <= 255 and
+        # Earlier rows can scroll out of view. Look for a numbered result
+        # anywhere in the rewards area above the confirmation button.
+        quick = any(680 <= h.x <= 1050 and 175 <= h.y <= 700 and
                     re.search(r"第\s*[1-9一二三四五六七八九]\s*次\s*(?:快捷|快速)战斗结果", h.text) for h in hits)
         if quick:
             confirms = [h for h in hits if 840 <= h.x <= 1150 and 700 <= h.y <= 825 and

@@ -334,6 +334,20 @@ class DailyExtensions(unittest.TestCase):
                          [(641, 492), (641, 492), (1000, 761, 1.0)])
         self.assertEqual(flow._click.call_count, 2)
 
+    def test_quick_result_can_show_only_a_later_row_lower_in_the_reward_panel(self):
+        flow = GameFlows.__new__(GameFlows)
+        flow._tap = Mock()
+        flow.log = Mock()
+        title = hit('战斗结算', 730, 141)
+        second_result = hit('【第2次快捷战斗结果】', 723, 258)
+        confirm = hit('确定', 950, 749)
+        for hits in ([second_result, confirm], [title, confirm],
+                     [title, second_result, confirm, hit('确定', 1050, 749)]):
+            self.assertFalse(flow._dismiss_combat_result(hits, quick_only=True))
+        flow._tap.assert_not_called()
+        self.assertTrue(flow._dismiss_combat_result([title, second_result, confirm], quick_only=True))
+        flow._tap.assert_called_once_with(1000, 761, 1.0)
+
     def test_double_pool_requires_the_double_label(self):
         self.assertEqual(double_stamina([hit('双倍体力', 300, 85), hit('50/110', 400, 85)]), 50)
         self.assertIsNone(double_stamina([hit('体力', 300, 85), hit('500/204', 400, 85)]))
