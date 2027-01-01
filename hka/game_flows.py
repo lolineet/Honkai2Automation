@@ -22,6 +22,9 @@ from .inventory import check_equipment_capacity
 from .combat import weapon_controls
 
 
+_MAILBOX_HEADER_BOX = (770, 140, 1570, 225)
+
+
 class GameFlows:
     def __init__(self, runner: Any):
         self.runner = runner
@@ -422,18 +425,31 @@ class GameFlows:
         header = [h for h in hits if 1020 <= h.x <= 1560 and 125 <= h.y <= 225]
         return find_text(header, "体力领取") is not None and find_text(header, "一键领取") is not None
 
-    def claim_mail(self, options: dict[str, Any]) -> dict[str, Any]:
-        header_box = (770, 140, 1570, 225)
+    def _dismiss_mail_receipt(self, hits: list[TextHit]) -> bool:
+        receipt = any(h.text.strip() == "领取成功" and 650 <= h.x <= 900 and 235 <= h.y <= 335
+                      for h in hits)
+        if not receipt:
+            return False
+        header = [h for h in hits if 125 <= h.y <= 225]
+        # The modal dims the inbox. OCR can drop the leading 一 from 一键领取.
+        stamina_button = find_text([h for h in header if 1020 <= h.x <= 1300], "体力领取")
+        claim_button = find_text([h for h in header if 1320 <= h.x <= 1560], "键领取")
+        if not (stamina_button and claim_button):
+            return False
+        self._tap(1450, 740, 1.0)
+        self.log("已确认邮件领取成功，关闭奖励回执")
+        return True
+
+    def _open_mailbox(self) -> list[TextHit]:
         self._home()
         for _ in self._poll(8, "进入邮箱"):
             hits = self._hits()
             if self._mailbox_page(hits):
-                break
+                return hits
             if find_text(hits, "一键删除") or find_text(hits, "体力领取"):
-                header = self._hits(header_box)
+                header = self._hits(_MAILBOX_HEADER_BOX)
                 if self._mailbox_page(header):
-                    hits = header
-                    break
+                    return header
             messages = next((h for h in hits if h.text.strip() == "我的消息" and
                              650 <= h.x <= 1000 and 390 <= h.y <= 520), None)
             if messages:
@@ -447,20 +463,28 @@ class GameFlows:
                 self._tap(social.x + social.width // 2, social.y + social.height // 2, 1.5)
             else:
                 self.sleep(0.6)
-        else:
-            raise RetryExhausted("尝试 3 次仍未确认我的消息邮箱页面，未领取邮件")
-        buttons = [h for h in hits if h.text.strip() == "一键领取" and
-                   1320 <= h.x <= 1560 and 125 <= h.y <= 225]
-        if len(buttons) != 1:
-            raise RuntimeError("未确认邮箱的一键领取按钮，未领取邮件")
-        button = buttons[0]
-        self._tap(button.x + button.width // 2, button.y + button.height // 2, 0.2)
-        claimed = False
+        raise RetryExhausted("尝试 3 次仍未确认我的消息邮箱页面，未领取邮件")
+
+    def claim_mail(self, options: dict[str, Any]) -> dict[str, Any]:
+        claimed = self._dismiss_mail_receipt(self._hits())
+        if not claimed:
+            hits = self._open_mailbox()
+            buttons = [h for h in hits if h.text.strip() == "一键领取" and
+                       1320 <= h.x <= 1560 and 125 <= h.y <= 225]
+            if len(buttons) != 1:
+                raise RuntimeError("未确认邮箱的一键领取按钮，未领取邮件")
+            button = buttons[0]
+            self._tap(button.x + button.width // 2, button.y + button.height // 2, 0.2)
         stable = 0
         for _ in self._poll(12, "确认邮件领取"):
             hits = self._hits()
-            if self._dismiss_navigation_notice(hits):
+            if self._dismiss_mail_receipt(hits):
                 claimed = True
+                stable = 0
+                continue
+            if self._dismiss_navigation_notice(hits):
+                rewards = find_text(hits, "已领取以下奖励")
+                claimed = claimed or (rewards is not None and rewards.y < 150)
                 stable = 0
                 continue
             # With no eligible attachments the game keeps displaying the inbox.
@@ -468,7 +492,7 @@ class GameFlows:
             # receipt or an unrelated popup as an empty mailbox.
             inbox = self._mailbox_page(hits)
             if not inbox and (find_text(hits, "一键删除") or find_text(hits, "体力领取")):
-                inbox = self._mailbox_page(self._hits(header_box))
+                inbox = self._mailbox_page(self._hits(_MAILBOX_HEADER_BOX))
             stable = stable + 1 if inbox else 0
             if stable >= 4:
                 self._home()
@@ -885,6 +909,8 @@ class GameFlows:
                     return
                 self.sleep(0.8)
                 continue
+            if self._stage_detail_visible(name):
+                return
             page = self._hits()
             page_hit = next((h for h in page if 740 < h.x < 850 and h.y > 780 and
                              re.fullmatch(r"\d+\s*/\s*\d+", h.text)), None)
@@ -903,9 +929,15 @@ class GameFlows:
             self.sleep(0.6)
         raise RuntimeError(f"关卡地图未找到 {name}")
 
+    def _stage_detail_hits(self, name: str) -> list[TextHit]:
+        # Some events add instructions above the best score.
+        hits = self._hits((735, 145, 1040, 330))
+        if any(hit.y < 205 and re.sub(r"\s+", "", hit.text).upper() == name.upper() for hit in hits):
+            return hits
+        return []
+
     def _stage_detail_visible(self, name: str) -> bool:
-        detail = self._hits((735, 145, 1040, 265))
-        return bool(find_text(detail, name) and find_text(detail, "最高得分"))
+        return find_text(self._stage_detail_hits(name), "最高得分") is not None
 
     def _stamina(self) -> int:
         return self._confirmed_stamina(doubled=False)
@@ -1017,14 +1049,17 @@ class GameFlows:
             self.sleep(0.6)
         else:
             raise RetryExhausted("兑换后尝试等待 3 次仍未恢复关卡助战入口")
-        # After a full exchange, the double-stamina HUD can be unavailable.
-        # The verified dialog and exact ordinary gain
-        # confirm that exchange without requiring a visible zero balance.
-        self._observe(lambda: self._stamina(), lambda value: value == ordinary + restored,
-                      "兑换后的普通体力或双倍体力变化与预期不符，未开战")
+        # A natural recovery tick can land between the two ordinary readings.
+        # A full exchange can also hide the now-empty double-stamina HUD.
+        expected_ordinary = ordinary + restored
+        actual_ordinary = self._observe(self._stamina,
+            lambda value: expected_ordinary <= value <= expected_ordinary + 1,
+            "兑换后的普通体力或双倍体力变化与预期不符，未开战")
         if amount < balance:
             self._observe(lambda: self._double_stamina(), lambda value: value == balance - amount,
                           "兑换后的普通体力或双倍体力变化与预期不符，未开战")
+        if actual_ordinary == expected_ordinary + 1:
+            self.log(f"兑换后普通体力 {actual_ordinary}，比预计 {expected_ordinary} 多 1 点，按自然恢复处理")
         self._double_exchange_details = {"double_spent": amount, "restored_stamina": restored}
         self.log(f"已核对两次并兑换 {amount} 双倍体力，补充 {restored} 普通体力")
 
@@ -1193,11 +1228,9 @@ class GameFlows:
         self._stage(name)
         score = None
         for _ in self._poll(5, "首通得分识别"):
-            detail = self._hits((745, 145, 1030, 265))
-            if find_text(detail, name):
-                score = integer_after(detail, "最高得分")
-                if score is not None:
-                    break
+            score = integer_after(self._stage_detail_hits(name), "最高得分")
+            if score is not None:
+                break
             self.sleep(0.5)
         if score is None:
             raise RetryExhausted(f"尝试 3 次仍无法识别 {name} 最高得分，未判断是否需首通")
@@ -1215,7 +1248,8 @@ class GameFlows:
         for _ in range(5):
             frame = self._screen()
             labels = {re.sub(r"\s+", "", h.text).upper() for h in stage_labels(frame, expected=name)}
-            footer = read_text(frame, (630 / 1600, 780 / 900, 970 / 1600, 890 / 900), min_score=0.6)
+            # Keep both arrow buttons out of the crop so OCR detects the page number.
+            footer = read_text(frame, (710 / 1600, 780 / 900, 895 / 1600, 885 / 900), min_score=0.6)
             on_page_two = any(re.fullmatch(r"2\s*/\s*[2-6]", h.text.strip()) for h in footer)
             if on_page_two and any(label == "BONUS" or re.fullmatch(r"2-\d+", label) for label in labels):
                 if name.upper() in labels:

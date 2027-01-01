@@ -22,6 +22,10 @@ def inbox():
     return [hit('体力领取', 1082, 152), hit('一键领取', 1397, 153), hit('一键删除', 851, 153)]
 
 
+def mail_receipt():
+    return [hit('领取成功', 725, 258), hit('体力领取', 1083, 152), hit('键领取', 1399, 150)]
+
+
 class MailRewardsTests(unittest.TestCase):
     def setUp(self):
         runner = Mock()
@@ -32,7 +36,7 @@ class MailRewardsTests(unittest.TestCase):
         self.flow._dismiss_navigation_card = Mock(return_value=False)
 
     def test_navigation_retries_social_then_claims_and_returns_home(self):
-        frames = [[hit('社交', 1350, 82)], [hit('社交', 1350, 82)],
+        frames = [[], [hit('社交', 1350, 82)], [hit('社交', 1350, 82)],
                   [hit('我的消息', 792, 427)], inbox(),
                   [hit('已领取以下奖励', 650, 80)], inbox(), inbox(), inbox(), inbox()]
         with patch.object(self.flow, '_hits', side_effect=frames):
@@ -52,14 +56,31 @@ class MailRewardsTests(unittest.TestCase):
 
     def test_mail_header_crop_recovers_misread_claim_label(self):
         misread = [hit('体力领取', 1082, 152), hit('键领取', 1397, 153), hit('一键删除', 851, 153)]
-        frames = [misread, inbox(), [hit('已领取以下奖励', 650, 80)]] + [misread, inbox()] * 4
+        frames = [[], misread, inbox(), [hit('已领取以下奖励', 650, 80)]] + [misread, inbox()] * 4
         with patch.object(self.flow, '_hits', side_effect=frames):
             self.assertEqual(self.flow.claim_mail({}), {'claimed': True})
         self.assertEqual([tap.args for tap in self.flow.device.tap.call_args_list],
                          [(1447, 168), (1450, 740)])
 
+    def test_centered_mail_receipt_confirms_claim_with_dimmed_inbox_header(self):
+        frames = [[], inbox(), mail_receipt()] + [inbox()] * 4
+        with patch.object(self.flow, '_hits', side_effect=frames):
+            self.assertEqual(self.flow.claim_mail({}), {'claimed': True})
+        self.assertEqual([tap.args for tap in self.flow.device.tap.call_args_list],
+                         [(1447, 168), (1450, 740)])
+
+    def test_open_mail_receipt_is_recovered_without_claiming_twice(self):
+        with patch.object(self.flow, '_hits', side_effect=[mail_receipt()] + [inbox()] * 4):
+            self.assertEqual(self.flow.claim_mail({}), {'claimed': True})
+        self.flow.device.tap.assert_called_once_with(1450, 740)
+        self.flow._home.assert_called_once()
+
+    def test_centered_success_message_requires_mailbox_context(self):
+        self.assertFalse(self.flow._dismiss_mail_receipt([hit('领取成功', 725, 258)]))
+        self.flow.device.tap.assert_not_called()
+
     def test_unrecognized_page_is_not_treated_as_empty_inbox(self):
-        with patch.object(self.flow, '_hits', side_effect=[inbox()] + [[hit('网络异常', 700, 400)]] * 36):
+        with patch.object(self.flow, '_hits', side_effect=[[], inbox()] + [[hit('网络异常', 700, 400)]] * 36):
             with self.assertRaisesRegex(RuntimeError, '未确认处理结果'):
                 self.flow.claim_mail({})
         self.flow.device.tap.assert_called_once()

@@ -24,7 +24,7 @@ class DailyExtensions(unittest.TestCase):
     def test_second_page_first_clear_flips_forward_before_entering_stage(self):
         flow = GameFlows.__new__(GameFlows)
         flow.log = Mock()
-        flow._stage_detail_visible = Mock(return_value=True)
+        flow._stage_detail_visible = Mock(side_effect=[False, True])
         flow._screen = Mock(return_value=b'frame')
         flow._hits = Mock(return_value=[hit('1/2', 760, 810)])
         flow._tap = Mock(); flow.sleep = Mock()
@@ -37,7 +37,7 @@ class DailyExtensions(unittest.TestCase):
     def test_first_page_stage_flips_back_from_second_page(self):
         flow = GameFlows.__new__(GameFlows)
         flow.log = Mock()
-        flow._stage_detail_visible = Mock(return_value=True)
+        flow._stage_detail_visible = Mock(side_effect=[False, True])
         flow._screen = Mock(return_value=b'frame')
         flow._hits = Mock(return_value=[hit('2/2', 760, 810)])
         flow._tap = Mock(); flow.sleep = Mock()
@@ -54,6 +54,40 @@ class DailyExtensions(unittest.TestCase):
         with patch('hka.game_flows.stage_labels', return_value=[hit('2-3', 1270, 480)]):
             flow._stage('2-3')
         self.assertEqual(flow._tap.call_count, 2)
+
+    def test_first_clear_recovers_when_detail_loads_with_score_below_event_text(self):
+        flow = GameFlows.__new__(GameFlows)
+        flow.log = Mock()
+        flow.sleep = Mock()
+        flow._check_cancel = Mock()
+        flow._tap = Mock()
+        flow._run_stage = Mock()
+        flow._screen = Mock(side_effect=[b'map', b'loading', b'detail', b'detail', b'detail'])
+        detail = [hit('1-1', 770, 156), hit('贡献值倍率为：1', 776, 212),
+                  hit('特殊训练中提升倍率', 776, 242), hit('最高得分：0', 776, 276)]
+
+        def read(frame, region=(0, 0, 1, 1), *, min_score):
+            if frame != b'detail':
+                return []
+            left, top, right, bottom = region
+            return [entry for entry in detail
+                    if left * 1600 <= entry.x and entry.x + entry.width <= right * 1600
+                    and top * 900 <= entry.y and entry.y + entry.height <= bottom * 900]
+
+        options = {'first_clear': 'auto'}
+        with patch('hka.game_flows.stage_labels', side_effect=[[hit('1-1', 300, 400)], []]), \
+             patch('hka.game_flows.read_text', side_effect=read):
+            flow._first_clear_stage('1-1', options)
+
+        self.assertEqual([call.args for call in flow._tap.call_args_list],
+                         [(350, 510, 1.2), (70, 168, 1.2)])
+        flow._run_stage.assert_called_once_with('1-1', options)
+
+    def test_stage_detail_requires_exact_stage_title(self):
+        flow = GameFlows.__new__(GameFlows)
+        flow._hits = Mock(return_value=[hit('1-10', 770, 156), hit('1-1', 776, 242),
+                                        hit('最高得分：0', 776, 276)])
+        self.assertFalse(flow._stage_detail_visible('1-1'))
 
     def test_only_uncleared_second_page_stage_is_played_before_bonus(self):
         flow = GameFlows.__new__(GameFlows)
@@ -121,6 +155,20 @@ class DailyExtensions(unittest.TestCase):
              patch('hka.game_flows.stage_labels', side_effect=[[], [hit('2-1')], [hit('2-2')]]):
             self.assertTrue(flow._optional_stage_visible('2-2'))
 
+    def test_optional_stage_reads_page_number_without_arrow_buttons(self):
+        flow = GameFlows.__new__(GameFlows)
+        flow._screen = Mock(return_value=b'frame'); flow.log = Mock(); flow.sleep = Mock()
+
+        def read_page_number(frame, region, *, min_score):
+            left, top, right, bottom = region
+            if 710 <= left * 1600 <= 757 and 842 <= right * 1600 <= 895 and top * 900 <= 815 <= 850 <= bottom * 900:
+                return [hit('2 / 2', 757, 815)]
+            return []
+
+        with patch('hka.game_flows.read_text', side_effect=read_page_number), \
+             patch('hka.game_flows.stage_labels', return_value=[hit('2-2')]):
+            self.assertTrue(flow._optional_stage_visible('2-2'))
+
     def test_optional_missing_stage_requires_two_confirmed_map_frames(self):
         flow = GameFlows.__new__(GameFlows)
         flow._screen = Mock(return_value=b'frame'); flow.log = Mock(); flow.sleep = Mock()
@@ -177,6 +225,32 @@ class DailyExtensions(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, '变化与预期不符'):
                         flow._exchange_double_stamina()
                 flow._double_stamina.assert_called_once()
+
+    def test_full_exchange_allows_one_natural_stamina_point(self):
+        safe = (self.safe_dialog(88, 176), False)
+        for after in (177, 178):
+            with self.subTest(after=after):
+                flow = self.exchange([safe, safe, ([], False)])
+                flow._double_stamina = Mock(return_value=88)
+                flow._stamina = Mock(side_effect=[0] + [after] * 3)
+                if after == 177:
+                    flow._exchange_double_stamina()
+                    self.assertEqual(flow._double_exchange_details,
+                                     {'double_spent': 88, 'restored_stamina': 176})
+                else:
+                    with self.assertRaisesRegex(RuntimeError, '变化与预期不符'):
+                        flow._exchange_double_stamina()
+                flow._double_stamina.assert_called_once()
+                flow._tap.assert_called_once()
+
+    def test_one_extra_ordinary_point_still_requires_exact_partial_exchange_deduction(self):
+        safe = (self.safe_dialog(), False)
+        flow = self.exchange([safe, safe, ([], False)])
+        flow._stamina = Mock(side_effect=[14, 205])
+        flow._double_stamina = Mock(side_effect=[110, 16, 16, 16])
+        with self.assertRaisesRegex(RuntimeError, '变化与预期不符'):
+            flow._exchange_double_stamina()
+        flow._tap.assert_called_once()
 
     def test_paid_or_changed_exchange_is_cancelled_without_confirmation(self):
         safe = (self.safe_dialog(), False)
